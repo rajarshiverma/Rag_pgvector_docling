@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+pgdoc/
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Environment
+.env
+*.env.local
+
+# Logs
+logs/
+*.log
+
+# Database
+*.db
+*.sqlite
+
+# Test artifacts
+test_data/
+test_data_phase*/
+debug_data*/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific
+data/
+!data/.gitkeep
+grant_permissions.sql
+kill_connections.sql

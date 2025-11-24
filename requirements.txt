@@ -1,0 +1,8 @@
+docling
+sentence-transformers
+psycopg2-binary
+python-dotenv
+tqdm
+rich
+google-generativeai
+boto3
