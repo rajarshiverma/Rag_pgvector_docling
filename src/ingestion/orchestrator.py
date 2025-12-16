@@ -58,3 +58,20 @@ def ingest_directory(source_dir: str):
                         
                 except Exception as e:
                     print(f"❌ Error processing {file}: {e}")
+
+async def ingest_directory_background(directory_path: str):
+    """
+    Enqueues ingestion task to ARQ (Redis).
+    """
+    try:
+        from arq import create_pool
+        from arq.connections import RedisSettings
+        
+        redis = await create_pool(RedisSettings())
+        await redis.enqueue_job('task_ingest_directory', directory_path)
+        print(f"🚀 Ingestion for '{directory_path}' queued in background worker.")
+        await redis.close()
+    except ImportError:
+        logger.error("ARQ not installed. Cannot run background task.")
+    except Exception as e:
+        logger.error(f"Failed to enqueue background task: {e}")

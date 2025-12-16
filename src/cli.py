@@ -6,6 +6,7 @@ from rich.panel import Panel
 from rich.markdown import Markdown
 from rich.table import Table
 from rich.live import Live
+import concurrent.futures
 
 # Add src to path
 sys.path.append(os.getcwd())
@@ -26,34 +27,63 @@ def handle_query(args):
     query = args.query
     console.print(f"\n[bold cyan]❓ Question:[/bold cyan] {query}")
     
-    # 1. Retrieve
-    with console.status("[bold yellow]🔍 Retrieving context...[/bold yellow]"):
-        chunks = retrieve_similar_chunks(query, limit=5)
-    
-    if not chunks:
-        console.print("[red]❌ No relevant context found.[/red]")
-        return
-
-    # Display Sources
-    table = Table(title="📚 Retrieved Sources", show_header=True, header_style="bold magenta")
-    table.add_column("Score", style="dim", width=10)
-    table.add_column("Source", style="cyan")
-    table.add_column("Content Preview")
-    
-    for c in chunks:
-        preview = c['content'][:100].replace('\n', ' ') + "..."
-        source = c['metadata'].get('source', 'Unknown')
-        score = f"{c['score']:.4f}"
-        table.add_row(score, source, preview)
-    
-    console.print(table)
-    
-    # 2. Generate Answer
-    console.print("\n[bold green]🤖 AI Answer:[/bold green]")
-    
     try:
-        client = LLMClient()
-        response_generator = client.generate_answer(query, chunks)
+        llm_client = LLMClient()
+        
+        # 1. Decompose Query
+        with console.status("[bold yellow]🤔 Decomposing query...[/bold yellow]"):
+            sub_queries = llm_client.decompose_query(query)
+        
+        if len(sub_queries) > 1:
+            console.print(f"[dim]Decomposed into {len(sub_queries)} sub-queries: {sub_queries}[/dim]")
+        
+        # 2. Concurrent Retrieval
+        all_chunks = []
+        seen_chunk_ids = set()
+        
+        with console.status("[bold yellow]🔍 Retrieving context concurrently...[/bold yellow]"):
+            with concurrent.futures.ThreadPoolExecutor() as executor:
+                # Map sub-queries to retrieval function
+                future_to_query = {executor.submit(retrieve_similar_chunks, sq): sq for sq in sub_queries}
+                
+                for future in concurrent.futures.as_completed(future_to_query):
+                    sq = future_to_query[future]
+                    try:
+                        chunks = future.result()
+                        for chunk in chunks:
+                            # Deduplicate based on content (simple hash)
+                            chunk_hash = hash(chunk['content'])
+                            if chunk_hash not in seen_chunk_ids:
+                                seen_chunk_ids.add(chunk_hash)
+                                all_chunks.append(chunk)
+                    except Exception as e:
+                        console.print(f"[red]Error retrieving for '{sq}': {e}[/red]")
+        
+        if not all_chunks:
+            console.print("[red]❌ No relevant context found.[/red]")
+            return
+
+        # 3. Display Sources
+        table = Table(title="📚 Retrieved Sources (Combined)", show_header=True, header_style="bold magenta")
+        table.add_column("Score", style="dim", width=10)
+        table.add_column("Source", style="cyan")
+        table.add_column("Content Preview")
+        
+        # Sort by score (descending) if available
+        all_chunks.sort(key=lambda x: x.get('score', 0), reverse=True)
+        
+        for c in all_chunks[:5]: # Show top 5 unique
+            preview = c['content'][:100].replace('\n', ' ') + "..."
+            source = c['metadata'].get('source', 'Unknown')
+            score = f"{c.get('score', 0):.4f}"
+            table.add_row(score, source, preview)
+        
+        console.print(table)
+        
+        # 4. Generate Answer
+        console.print("\n[bold green]🤖 AI Answer:[/bold green]")
+        
+        response_generator = llm_client.generate_answer(query, all_chunks)
         
         full_response = ""
         with Live(Markdown(""), refresh_per_second=10) as live:

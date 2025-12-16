@@ -6,3 +6,9 @@ tqdm
 rich
 google-generativeai
 boto3
+streamlit
+tenacity
+redis
+arq
+ragas
+datasets

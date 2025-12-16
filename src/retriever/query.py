@@ -2,9 +2,11 @@ from typing import List, Dict
 from src.embeddings.encoder import EmbeddingModel
 from src.db.ops import search_chunks
 from src.utils.logger import setup_logger
+from functools import lru_cache
 
 logger = setup_logger(__name__)
 
+@lru_cache(maxsize=100)
 def retrieve_similar_chunks(query: str, limit: int = 5) -> List[Dict]:
     """
     Retrieves the most similar chunks for a given query.

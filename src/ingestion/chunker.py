@@ -54,9 +54,16 @@ def chunk_document(doc) -> List[Dict]:
         else:
             # Save current chunk if it has content
             if current_chunk.strip():
+                # Enrich metadata
+                chunk_metadata = current_metadata.copy()
+                if "| --- |" in current_chunk:
+                    chunk_metadata["contains_table"] = True
+                if "![" in current_chunk:
+                    chunk_metadata["contains_image"] = True
+
                 chunks.append({
                     "content": current_chunk.strip(),
-                    "metadata": current_metadata
+                    "metadata": chunk_metadata
                 })
             
             # Handle the new section
@@ -68,7 +75,7 @@ def chunk_document(doc) -> List[Dict]:
                     sub_chunk = section[start:end]
                     chunks.append({
                         "content": sub_chunk.strip(),
-                        "metadata": current_metadata
+                        "metadata": current_metadata.copy() # Copy to avoid reference issues
                     })
                     start += (MAX_CHUNK_SIZE - OVERLAP)
                 current_chunk = ""
@@ -77,9 +84,16 @@ def chunk_document(doc) -> List[Dict]:
     
     # Add remaining
     if current_chunk.strip():
+        # Enrich metadata
+        chunk_metadata = current_metadata.copy()
+        if "| --- |" in current_chunk:
+            chunk_metadata["contains_table"] = True
+        if "![" in current_chunk:
+            chunk_metadata["contains_image"] = True
+            
         chunks.append({
             "content": current_chunk.strip(),
-            "metadata": current_metadata
+            "metadata": chunk_metadata
         })
         
     return chunks

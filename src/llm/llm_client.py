@@ -1,6 +1,6 @@
 import requests
 import json
-# import google.generativeai as genai  # Commented for now
+import google.generativeai as genai
 # import boto3  # Commented for now
 from typing import List, Dict, Generator
 from src.config import (
@@ -12,6 +12,8 @@ from src.config import (
     BEDROCK_MODEL_ID
 )
 from src.utils.logger import setup_logger
+import concurrent.futures
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 
 logger = setup_logger(__name__)
 
@@ -26,9 +28,9 @@ class LLMClient:
         elif self.provider == "gemini":
             if not GEMINI_API_KEY:
                 raise ValueError("GEMINI_API_KEY is not set")
-            # genai.configure(api_key=GEMINI_API_KEY)
-            # self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
-            raise NotImplementedError("Gemini is currently commented out. Set LLM_PROVIDER=ollama")
+            genai.configure(api_key=GEMINI_API_KEY)
+            self.model = genai.GenerativeModel('gemini-flash-latest')
+            logger.info("Initialized Gemini client with model: gemini-flash-latest")
         elif self.provider == "bedrock":
             # self.bedrock_client = boto3.client('bedrock-runtime', region_name=AWS_REGION)
             # self.model_id = BEDROCK_MODEL_ID
@@ -67,8 +69,13 @@ Answer:"""
         elif self.provider == "bedrock":
             yield from self._generate_bedrock(prompt)
 
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=4, max=10),
+        retry=retry_if_exception_type(requests.RequestException)
+    )
     def _generate_ollama(self, prompt: str) -> Generator[str, None, None]:
-        """Generate response using Ollama API."""
+        """Generate response using Ollama API. Retries on failure."""
         logger.info(f"Calling Ollama API with model: {self.model}")
         url = f"{self.base_url}/api/generate"
         payload = {
@@ -86,13 +93,21 @@ Answer:"""
                 if 'response' in chunk:
                     yield chunk['response']
 
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=6),
+        retry=retry_if_exception_type(Exception)
+    )
     def _generate_gemini(self, prompt: str) -> Generator[str, None, None]:
         """Generate response using Google Gemini API."""
-        # response = self.model.generate_content(prompt, stream=True)
-        # for chunk in response:
-        #     if chunk.text:
-        #         yield chunk.text
-        raise NotImplementedError("Gemini is commented out")
+        try:
+            response = self.model.generate_content(prompt, stream=True)
+            for chunk in response:
+                if chunk.text:
+                    yield chunk.text
+        except Exception as e:
+            logger.error(f"Gemini API Error: {e}")
+            raise e
 
     def _generate_bedrock(self, prompt: str) -> Generator[str, None, None]:
         """Generate response using AWS Bedrock API."""
@@ -113,3 +128,57 @@ Answer:"""
         #     if chunk['type'] == 'content_block_delta':
         #         yield chunk['delta']['text']
         raise NotImplementedError("Bedrock is commented out")
+
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=6)
+    )
+    def decompose_query(self, query: str) -> List[str]:
+        """
+        Decomposes a complex query into sub-queries.
+        Returns a list of sub-queries (strings).
+        """
+        prompt = f"""You are an expert at breaking down complex questions into simple, retrieval-friendly sub-questions.
+Break down the following user query into 2-4 distinct sub-questions that can be answered independently.
+Output ONLY the sub-questions, one per line. Do not number them.
+
+Query: {query}
+
+Sub-questions:"""
+        
+        # We need a non-streaming response for this
+        full_response = ""
+        if self.provider == "ollama":
+            # Helper for non-streaming Ollama call
+            url = f"{self.base_url}/api/generate"
+            payload = {
+                "model": self.model,
+                "prompt": prompt,
+                "stream": False
+            }
+            try:
+                response = requests.post(url, json=payload)
+                response.raise_for_status()
+                full_response = response.json()['response']
+            except Exception as e:
+                logger.error(f"Failed to decompose query: {e}")
+                return [query] # Fallback to original query
+        elif self.provider == "gemini":
+             try:
+                response = self.model.generate_content(prompt)
+                full_response = response.text
+             except Exception as e:
+                logger.error(f"Gemini Decomposition Error: {e}")
+                return [query]
+        else:
+             return [query]
+
+        sub_queries = [line.strip() for line in full_response.split('\n') if line.strip()]
+        logger.info(f"Decomposed '{query}' into: {sub_queries}")
+        return sub_queries
+
+    def get_answer_non_streaming(self, query: str, context_chunks: List[Dict]) -> str:
+        """Helper to get full answer string (for synthesis step)."""
+        # Re-use generate_answer but consume the generator
+        return "".join(list(self.generate_answer(query, context_chunks)))
+

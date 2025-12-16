@@ -3,6 +3,8 @@ from src.db.connection import get_cursor
 from src.config import EMBEDDING_DIMENSION
 
 SCHEMA_SQL = f"""
+CREATE EXTENSION IF NOT EXISTS vector;
+
 CREATE TABLE IF NOT EXISTS documents (
     id UUID PRIMARY KEY,
     file_name TEXT NOT NULL,
@@ -24,14 +26,22 @@ CREATE TABLE IF NOT EXISTS chunks (
 
 CREATE INDEX IF NOT EXISTS idx_chunks_document_id
     ON chunks (document_id);
-
--- You can recreate the vector index after ingestion for better performance
 """
 
 def initialize_schema():
     with get_cursor(commit=True) as cur:
         cur.execute(SCHEMA_SQL)
-        print("✅ Database schema ensured.")
+        
+        # Create HNSW index for faster vector search
+        # Note: 'vector_cosine_ops' is for <=> operator
+        print("⚡ Creating HNSW index...")
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS chunks_embedding_idx 
+            ON chunks 
+            USING hnsw (embedding vector_cosine_ops);
+        """)
+        
+    print("✅ Database initialized successfully.")
 
 if __name__ == "__main__":
     initialize_schema()
